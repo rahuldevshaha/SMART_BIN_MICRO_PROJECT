@@ -1,0 +1,5 @@
+
+
+MONGODB_USERNAME="smartbinmonitorlevel_db_user"
+MONGODB_PASSWORD="uR1eShdc5olmKdfX"
+MONGODB_URI="mongodb+srv://smartbinmonitorlevel_db_user:uR1eShdc5olmKdfX@cluster0.qru81dw.mongodb.net"

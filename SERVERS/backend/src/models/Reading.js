@@ -7,4 +7,6 @@ const readingSchema = new mongoose.Schema({
   createdAt: { type: Date, default: Date.now }
 }, { versionKey: false });
 
+readingSchema.index({createdAt: -1, _id: -1});
+readingSchema.index({binId: 1, createdAt: -1, _id: -1});
 module.exports = mongoose.model('Reading', readingSchema);
