@@ -219,6 +219,7 @@ Python 3.11 recommended. From the ML service root:
 
 ```bash
 pip install -r requirements.txt
+.venv\Scripts\Activate.ps1 [For Powershell]
 uvicorn main:app --host 0.0.0.0 --port 8000
 ```
 
