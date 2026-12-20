@@ -1,0 +1,151 @@
+
+#include <WiFi.h>
+#include <HTTPClient.h>
+
+#define TRIG_PIN 5
+#define ECHO_PIN 18
+
+#define BIN_HEIGHT 40.0
+#define MIN_DISTANCE 3.0
+#define SAMPLE_COUNT 7
+
+const char* ssid = "Wokwi-GUEST";
+const char* password = "";
+
+const char* serverURL = "https://smartwastebinmanagebackend.onrender.com/api/readings";
+//FOR LOCAL
+//const char* serverURL ="http://192.168.0.103:5000/api/readings";
+
+
+
+
+
+// Single ultrasonic reading
+float readDistance() {
+  digitalWrite(TRIG_PIN, LOW);
+  delayMicroseconds(2);
+
+  digitalWrite(TRIG_PIN, HIGH);
+  delayMicroseconds(10);
+  digitalWrite(TRIG_PIN, LOW);
+
+  unsigned long duration =
+    pulseIn(ECHO_PIN, HIGH, 30000);
+
+  if (duration == 0) {
+    return -1;
+  }
+
+  float distance = duration * 0.034 / 2.0;
+
+  // Reject invalid distances
+  if (distance < 2.0 || distance > 45.0) {
+    return -1;
+  }
+
+  return distance;
+}
+
+// Median filter
+float getFilteredDistance() {
+  float samples[SAMPLE_COUNT];
+  int validCount = 0;
+
+  for (int i = 0; i < SAMPLE_COUNT; i++) {
+    float distance = readDistance();
+
+    if (distance > 0) {
+      samples[validCount++] = distance;
+    }
+
+    delay(70);
+  }
+
+  if (validCount < 4) {
+    return -1;
+  }
+
+  // Sort valid readings
+  for (int i = 0; i < validCount - 1; i++) {
+    for (int j = i + 1; j < validCount; j++) {
+      if (samples[i] > samples[j]) {
+        float temp = samples[i];
+        samples[i] = samples[j];
+        samples[j] = temp;
+      }
+    }
+  }
+
+  // Return median
+  if (validCount % 2 == 0) {
+    return (samples[validCount / 2 - 1] +
+            samples[validCount / 2]) / 2.0;
+  }
+
+  return samples[validCount / 2];
+}
+
+void setup() {
+  Serial.begin(115200);
+
+  pinMode(TRIG_PIN, OUTPUT);
+  pinMode(ECHO_PIN, INPUT);
+
+  WiFi.begin(ssid, password);
+
+  Serial.print("Connecting to WiFi");
+
+  while (WiFi.status() != WL_CONNECTED) {
+    delay(500);
+    Serial.print(".");
+  }
+
+  Serial.println("\nWiFi Connected!");
+}
+
+void loop() {
+
+  float distance = getFilteredDistance();
+
+  if (distance < 0) {
+    Serial.println("Invalid sensor readings!");
+    delay(1000);
+    return;
+  }
+
+  float fillLevel = ((BIN_HEIGHT - distance)
+                   / (BIN_HEIGHT - MIN_DISTANCE)) * 100.0;
+
+  fillLevel = constrain(fillLevel, 0.0, 100.0);
+
+  Serial.print("Filtered Distance: ");
+  Serial.print(distance);
+  Serial.print(" cm | Fill Level: ");
+  Serial.print(fillLevel);
+  Serial.println("%");
+
+  if (WiFi.status() == WL_CONNECTED) {
+
+    HTTPClient http;
+
+    http.begin(serverURL);
+    http.addHeader("Content-Type", "application/json");
+
+    String jsonData = "{";
+    jsonData += "\"binId\":\"BIN-01\",";
+    jsonData += "\"distanceCm\":" + String(distance, 2) + ",";
+    jsonData += "\"fillLevel\":" + String(fillLevel, 2);
+    jsonData += "}";
+
+    int httpResponseCode = http.POST(jsonData);
+
+    Serial.print("HTTP Response: ");
+    Serial.println(httpResponseCode);
+
+    Serial.println(http.getString());
+
+    http.end();
+  }
+
+  delay(1000);
+}

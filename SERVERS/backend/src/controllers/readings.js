@@ -1,78 +1,104 @@
-const mongoose = require('mongoose');
-const Setting = require('../models/Setting');
-const Reading = require('../models/Reading');
-const memoryReadings = [];
-let lastEnabled = null;
-const isMongoConnected = () => mongoose.connection.readyState === 1;
+const mongoose = require("mongoose");
+const Setting = require("../models/Setting");
+const Reading = require("../models/Reading");
+const { parseScan, saveScan, types } = require("../services/readings");
+const offline = (res) =>
+  res.status(503).json({ success: false, message: "Database unavailable" });
 exports.create = async (req, res) => {
+  const scan = parseScan(req.body);
+  if (!scan)
+    return res
+      .status(400)
+      .json({
+        success: false,
+        message:
+          "Provide a binId and one or two unique dry/wet readings with numeric distanceCm >= 0 and fillLevel 0-100.",
+      });
+  if (mongoose.connection.readyState !== 1) return offline(res);
   try {
-    const { binId = 'BIN-01', distanceCm, fillLevel } = req.body;
-
-    if (typeof distanceCm !== 'number' || typeof fillLevel !== 'number') {
-      return res.status(400).json({
-        success: false,
-        message: 'distanceCm and fillLevel must be numbers.'
-      });
-    }
-
-    if (distanceCm < 0 || fillLevel < 0 || fillLevel > 100) {
-      return res.status(400).json({
-        success: false,
-        message: 'distanceCm must be >= 0 and fillLevel must be between 0 and 100.'
-      });
-    }
-
-    if (isMongoConnected()) {
-      const settings = await Setting.findById('global').lean();
-      lastEnabled = settings?.systemEnabled !== false;
-    }
-    if (lastEnabled === false) return res.status(200).json({success:true,storage:'none',message:'System disabled; reading ignored.'});
-    if (lastEnabled === null) return res.status(503).json({success:false,message:'System status unavailable.'});
-    const payload = { binId, distanceCm, fillLevel, createdAt: new Date() };
-
-    if (isMongoConnected()) {
-      const saved = await Reading.create(payload);
-      return res.status(201).json({ success: true, storage: 'mongodb', data: saved });
-    }
-
-    payload._id = new mongoose.Types.ObjectId();
-    memoryReadings.unshift(payload);
-    if (memoryReadings.length > 500) memoryReadings.pop();
-
-    return res.status(201).json({
-      success: true,
-      storage: 'memory',
-      message: 'MongoDB is not connected; reading stored temporarily in memory.',
-      data: payload
-    });
+    const settings = await Setting.findById("global").lean();
+    if (settings?.systemEnabled === false)
+      return res
+        .status(200)
+        .json({
+          success: true,
+          storage: "none",
+          message: "System disabled. Reading ignored.",
+        });
+    const data = await saveScan(scan);
+    return res.status(201).json({ success: true, storage: "mongodb", data });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    console.error("Scan write failed", error.name, error.code);
+    return res
+      .status(500)
+      .json({
+        success: false,
+        message: "Unable to save scan. Check database and transaction support.",
+      });
   }
 };
 
 exports.list = async (req, res) => {
   try {
-    const { binId, sort = 'desc' } = req.query;
+    const { binId, sort = "desc" } = req.query;
     const page = Number(req.query.page ?? 1);
     const limit = Number(req.query.limit ?? 50);
     const offset = (page - 1) * limit;
-    if (!Number.isSafeInteger(page) || page < 1 || !Number.isInteger(limit) || limit < 1 || limit > 500 || !Number.isSafeInteger(offset) || !['asc','desc'].includes(sort) || (binId !== undefined && (typeof binId !== 'string' || !binId.trim())) || req.query.cursor !== undefined) {
-      return res.status(400).json({success:false,message:'Use page >= 1, limit 1-500, valid binId and sort asc/desc; cursor is no longer supported.'});
+    if (
+      !Number.isSafeInteger(page) ||
+      page < 1 ||
+      !Number.isInteger(limit) ||
+      limit < 1 ||
+      limit > 500 ||
+      !Number.isSafeInteger(offset) ||
+      !["asc", "desc"].includes(sort) ||
+      (binId !== undefined && (typeof binId !== "string" || !binId.trim())) ||
+      req.query.cursor !== undefined
+    ) {
+      return res
+        .status(400)
+        .json({
+          success: false,
+          message:
+            "Use page >= 1, limit 1-500, valid binId and sort asc/desc; cursor is no longer supported.",
+        });
     }
-    const direction = sort === 'asc' ? 1 : -1;
-    const filter = binId ? {binId} : {};
-    let data, total;
-    if (isMongoConnected()) {
-      [data, total] = await Promise.all([
-        Reading.find(filter).sort({createdAt:direction,_id:direction}).skip(offset).limit(limit).lean(),
-        Reading.countDocuments(filter)
-      ]);
-    } else {
-      const rows = memoryReadings.filter(r => !binId || r.binId === binId).sort((a,b)=>direction*((+a.createdAt-+b.createdAt)||String(a._id).localeCompare(String(b._id))));
-      total = rows.length;
-      data = rows.slice(offset, offset + limit);
+    const direction = sort === "asc" ? 1 : -1;
+    const filter = binId ? { binId } : {};
+    const { type } = req.query;
+    if (type !== undefined) {
+      if (type === "legacy") filter.type = { $exists: false };
+      else if (types.includes(type)) filter.type = type;
+      else
+        return res
+          .status(400)
+          .json({ success: false, message: "Unknown compartment" });
     }
+    if (mongoose.connection.readyState !== 1) return offline(res);
+    const [data, total] = await Promise.all([
+      Reading.find(filter)
+        .sort({ createdAt: direction, _id: direction })
+        .skip(offset)
+        .limit(limit)
+        .lean(),
+      Reading.countDocuments(filter),
+    ]);
     const totalPages = Math.ceil(total / limit);
-    return res.json({success:true,count:data.length,data,pagination:{page,limit,total,totalPages,hasMore:page < totalPages}});
-  } catch(error) { return res.status(500).json({success:false,message:error.message}); }
+    return res.json({
+      success: true,
+      count: data.length,
+      data,
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages,
+        hasMore: page < totalPages,
+      },
+    });
+  } catch (error) {
+    return res
+      .status(500)
+      .json({ success: false, message: "Unable to list readings" });
+  }
 };
