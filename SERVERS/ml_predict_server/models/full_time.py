@@ -1,6 +1,6 @@
 import numpy as np
 
-THRESHOLD = 99.5
+THRESHOLD = 100.0
 MAX_ETA_MINUTES = 1440
 
 

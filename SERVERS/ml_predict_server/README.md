@@ -1,20 +1,38 @@
-# Updated ML server
-Python 3.11 recommended. Install `pip install -r requirements.txt`, copy `.env.example` to `.env`, set backend URL and deployed frontend origin, then `uvicorn main:app --host 0.0.0.0 --port 8000`. Render start: `uvicorn main:app --host 0.0.0.0 --port $PORT` (one worker). Deploy updated backend first.
+# EcoSense ML for BIN-01
 
-GET /health, GET /model-info, POST /train, GET /predict, GET /predict?horizon_minutes=20. Settings fetched from backend; scheduler checks every 30 seconds. Training uses latest up to 5000 readings, offset pages, chronological split with target leakage excluded. Model is in memory and retrains on restart. Forecast is relative to latest reading timestamp, not necessarily wall clock. Custom horizons limited to learned range; full estimate is first forecast minute reaching 99.5% proxy, with recent growth-rate extrapolation as fallback. Already near-full returns zero minutes. Fallback uses up to 30 minutes of the latest 50 readings, excludes readings before a substantial drop, requires at least six readings spanning 15 seconds, positive growth and R-squared >= 0.5, and caps extrapolation at 24 hours. Flat, declining, noisy or insufficient trends may return null. ETA is experimental and not validated by fill-level MAE. No prediction history or MongoDB credentials. MAE pooled across horizons; not a guarantee. Offset pages can shift during concurrent inserts; timestamps deduplicated but omissions possible. Public manual training endpoint should be protected before public production use.
+## Windows quick start
 
-Single-bin configuration: `BIN-01` is fixed in config/settings.py to match the frontend. No BIN_ID environment variable is required.
+Use Python 3.11 or 3.12. Extract the folder and open PowerShell next to main.py.
 
-## MVC-style structure
-`routes/` defines endpoints, `controllers/` handles requests, `models/` contains feature engineering, `services/` handles backend access, training, prediction and scheduling, and `config/` holds configuration. FastAPI returns JSON rather than HTML views. Existing API and startup command are unchanged.
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+Copy-Item .env.example .env
+.\.venv\Scripts\python.exe -m uvicorn main:app --port 8000
+```
 
-## ETA fallback v2
-If neither threshold crossing nor recent observed growth provides an ETA, extrapolate positive model forecast growth (5 minutes when supported, otherwise requested horizon). Cap ETA at 1440 minutes; nonpositive growth returns null. `eta_method` identifies the method. This is an unvalidated linear estimate, not a guaranteed full time.
+Use the copy command only for a new folder. The old .env pointed to localhost. The new example points to the Render backend. Do not include /api/readings in BACKEND_URL. No MongoDB credentials are needed. Visit http://127.0.0.1:8000/docs or http://127.0.0.1:8000/health. For local Vite use VITE_ML_API_BASE_URL=/ml. Offline tests run with `.\.venv\Scripts\python.exe test_ml.py`.
 
-## ETA v3
-Historical fallback uses median positive net filling rates from at least three contiguous 10-minute windows in training data. It is conditional on filling resuming, not a guaranteed ETA. Last valid ETA is held for up to five minutes in memory, never extended by cache hits; invalidated by substantial fill changes or expiry. Frontend v3 labels cached and historical estimates. All extrapolations capped at 24 hours.
+## Render
 
-## ETA v4
-Absolute ETA timestamps use an exponential moving average (25% new estimate, 75% previous estimate). Repeated requests for the same reading do not reapply smoothing. A fill change of at least 10 percentage points, already-full status, or an expired target resets smoothing. Current fill and alert are not smoothed. ETA remains experimental; existing fallback and cache labels are unchanged. Smoothing is in memory and resets on restart.
+Deploy the folder containing main.py as a Python web service. Use Python 3.11 or 3.12, build with `pip install -r requirements.txt`, start with `uvicorn main:app --host 0.0.0.0 --port $PORT --workers 1`. Set health path /health.
 
-V5: Historical ETA includes observed idle time, excludes gaps over five minutes and drops of ten percentage points, and requires sufficient growth evidence. Existing 24-hour ETA limit and EMA remain. Restart to retrain.
+- BACKEND_URL=https://smartwastebinmanagebackend.onrender.com
+- CORS_ORIGINS=https://YOUR-DASHBOARD.onrender.com,http://localhost:5173
+- Replace the dashboard placeholder with your real frontend origin. Keep localhost if needed.
+- Set the frontend VITE_ML_API_BASE_URL to the ML service HTTPS origin and rebuild the frontend if the value changed. The Vite /ml proxy only works in local dev. No ESP32 or Node backend changes.
+- No real .env is bundled. Keep secrets out of Git. The manual training route is unauthenticated. Restrict access or rate-limit it before public use. CORS alone does not restrict non-browser clients.
+
+## How to check
+
+- GET /health returns both compartment states. Check each trained flag and detail. A healthy API may still be waiting for data.
+- GET /model-info?type=dry and GET /model-info?type=wet show training status and learned horizons.
+- GET /predict?type=dry and GET /predict?type=wet use the dashboard horizon. For example, GET /predict?type=wet&horizon_minutes=5.
+- POST /train runs both sequentially. Add ?type=dry or ?type=wet to run one. Check success, partial and compartments even on HTTP 200.
+- Auto-training starts when enabled, checks settings every 30 seconds and follows autoTrainIntervalMinutes. Failed or insufficient sides retry after about a minute. A failed retrain keeps the previous model if available. A restart retrains from backend data. System OFF pauses scheduling and prediction.
+
+## Reading interpretation
+
+Only typed BIN-01 readings are used. Each side reads up to 5000 latest records in pages of 500 and uses its own random forest and ETA cache. Historic single-bin records are ignored. Collect consecutive scans with varied levels. The first 80% must contain 20 usable pairs at one horizon and the final 20% at least five usable test pairs across eligible horizons. A five-minute pair needs a later measurement 5 to 6.25 minutes after a sample. PIR scans can be irregular. Try one scan per minute for an hour to start. Total row count alone does not guarantee a forecast.
+
+MAE is pooled across evaluated horizons in percentage points. Intermediate custom horizons are approximate. Out-of-range requests return 422. Forecasts refer to reading_timestamp, not the current clock. A long idle period can make them stale. ETA is experimental and can be null. The configurable warning threshold is distinct from actual 100% full. The dashboard still triggers notifications from measured readings only.

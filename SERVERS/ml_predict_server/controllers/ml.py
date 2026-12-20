@@ -1,13 +1,22 @@
+from typing import Literal
 from services import ml
 
+Side = Literal['dry', 'wet']
+
+
 def health():
-    return {"success":True,"service":"ml-api","model_trained":ml.state is not None,"auto_training_enabled":True,"last_auto_train_status":ml.status}
+    info = {side: model.info() for side, model in ml.models.items()}
+    return {'success': True, 'service': 'ml-api', 'auto_training_enabled': True,
+            'model_trained': all(m['trained'] for m in info.values()), 'compartments': info}
 
-def info():
-    return {**(ml.state[1] if ml.state else {"trained":False}),"last_auto_train_status":ml.status}
 
-def manual():
-    return ml.train()
+def info(type: Side | None = None):
+    return ml.models[type].info() if type else health()
 
-def predict(horizon_minutes=None):
-    return ml.predict(horizon_minutes)
+
+def manual(type: Side | None = None):
+    return ml.train([type] if type else list(ml.models))
+
+
+def predict(side, horizon_minutes):
+    return ml.models[side].predict(horizon_minutes)
