@@ -58,6 +58,24 @@ class Tests(unittest.TestCase):
         self.cfg['systemEnabled'] = False
         self.assertEqual(self.client.get('/predict?type=dry').status_code,409)
 
+    def test_time_and_staleness(self):
+        self.client.post('/train?type=dry')
+        short = ml.models['dry'].predict(5)
+        long = ml.models['dry'].predict(30)
+        self.assertLess(short['predicted_fill_level'], long['predicted_fill_level'])
+        self.assertTrue(short['stale_reading'])
+        self.assertIsNone(short['estimated_full_time'])
+
+    def test_no_artificial_growth_and_pickup(self):
+        import numpy as np
+        from models.features import project
+        args = (np.array([60.]), np.array([94.]), np.zeros(1), np.zeros(1))
+        flat = np.zeros(2881)
+        rising = np.arange(2881)*.5
+        self.assertEqual(project(flat, None, *args, 30)[0],94.)
+        self.assertEqual(project(rising, (10, 3.), *args, 15)[0],100.)
+        self.assertEqual(project(rising, (10, 3.), *args, 30)[0],7.)
+
     def test_partial(self):
         self.count['wet'] = 0
         self.assertTrue(self.client.post('/train').json()['partial'])

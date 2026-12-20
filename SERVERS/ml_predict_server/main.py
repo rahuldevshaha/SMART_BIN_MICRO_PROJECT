@@ -8,6 +8,6 @@ from config.settings import CORS_ORIGINS
 from services.scheduler import lifespan
 from routes.ml import router
 
-app = FastAPI(title="Smart Waste Bin ML API", version="3.0", lifespan=lifespan)
+app = FastAPI(title="Smart Waste Bin ML API", version="4.0", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=CORS_ORIGINS, allow_methods=["GET", "POST"], allow_headers=["*"])
 app.include_router(router)
